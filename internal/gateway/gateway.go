@@ -2780,6 +2780,11 @@ func (s *Server) countTokens(w http.ResponseWriter, r *http.Request) {
 	// doesn't pair (tool_blocks_paired.go), without a call naming no
 	// function (nameless_calls.go)
 	body = toolBlocksPaired(namelessBlocksOut(ownFetchCardsOut(body)))
+	var routeOK bool
+	r, routeOK = constrainRouting(w, r, provider.Anthropic, body)
+	if !routeOK {
+		return
+	}
 	named := unprefixed(model)
 	stood := false // put on another model, as serve says it moved it
 	if m := s.t3ThreadTo(r, model); m != "" {
@@ -2803,6 +2808,9 @@ func (s *Server) countTokens(w http.ResponseWriter, r *http.Request) {
 	if pick.Moved() {
 		id = pick.To
 		stood = true
+	}
+	if ref := constrainedRef(r); ref != "" {
+		id, stood = ref, false
 	}
 	p, model, ok := provider.Resolve(id)
 	if !ok && provider.RelistForMissing(r.Context(), id) {
@@ -3039,6 +3047,11 @@ func (s *Server) handle(from provider.Protocol) http.HandlerFunc {
 		// an agent in Claude Code's headers is named as itself
 		// (claude_clones.go)
 		r = withClone(r, from, body)
+		var routeOK bool
+		r, routeOK = constrainRouting(w, r, from, body)
+		if !routeOK {
+			return
+		}
 		// a Claude Code Message Thread magpie keeps no history for: sent
 		// again whole, without it (message_threads.go, #2480)
 		if from == provider.Anthropic && namesThread(body) {
@@ -3048,7 +3061,7 @@ func (s *Server) handle(from provider.Protocol) http.HandlerFunc {
 		// a thread Codex started on magpie, on one of Codex's own models
 		// magpie serves nothing for: on Codex's own sign-in, as the
 		// ChatGPT backend's route sends it (codexOwnOffMagpie)
-		if from == provider.Responses {
+		if from == provider.Responses && constrainedRef(r) == "" {
 			if r2, why := codexOwnOffMagpie(r, body, model); r2 != nil {
 				s.codexBackend(w, r2)
 				return
@@ -3109,22 +3122,37 @@ func (s *Server) handle(from provider.Protocol) http.HandlerFunc {
 			// for it (codexSideTo)
 			session := func() string { return s.codexSideSession(r, body) }
 			if to := codexTitlesTo(r.Header, body, true, session); to != "" {
+				if ref := constrainedRef(r); ref != "" {
+					to = ref
+				}
 				s.codexTitle(w, r, body, to)
 				return
 			}
 			if to := codexDescriptionsTo(r.Header, body, true, session); to != "" {
+				if ref := constrainedRef(r); ref != "" {
+					to = ref
+				}
 				s.codexDescription(w, r, body, to)
 				return
 			}
 			if to := codexSummariesTo(r.Header, body, true, session); to != "" {
+				if ref := constrainedRef(r); ref != "" {
+					to = ref
+				}
 				s.codexSummary(w, r, body, to)
 				return
 			}
 			if to := codexCommitsTo(r.Header, body, true, session); to != "" {
+				if ref := constrainedRef(r); ref != "" {
+					to = ref
+				}
 				s.codexCommit(w, r, body, to)
 				return
 			}
 			if to := codexPredictionsTo(r.Header, body, true, session); to != "" {
+				if ref := constrainedRef(r); ref != "" {
+					to = ref
+				}
 				s.codexPrediction(w, r, body, to)
 				return
 			}
@@ -3182,6 +3210,10 @@ func (s *Server) gemini(w http.ResponseWriter, r *http.Request) {
 	case "streamGenerateContent":
 		stream = true
 	case "countTokens":
+		if _, _, err := provider.ResolveModel(model); err != nil && (hasAliasIntent(model) || provider.RoutingFileError() != nil) {
+			writeError(w, provider.Gemini, routingStatus(err), err.Error())
+			return
+		}
 		// a gateway key held to some models (#882) counts no tokens on one
 		// it may not use, as it would be refused serving it
 		if countHeld(w, r, provider.Gemini, model, model) {
@@ -3242,6 +3274,11 @@ func estimate(req *Request) int {
 
 // serve routes one parsed-enough request to its provider.
 func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Protocol, body []byte) {
+	var routeOK bool
+	r, routeOK = constrainRouting(w, r, from, body)
+	if !routeOK {
+		return
+	}
 	start := time.Now()
 	// the agent's request as it came, for the first serve alone: magpie's
 	// own asks in its name go as magpie makes them (plugin_as_sent.go)
@@ -3601,12 +3638,22 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			return
 		}
 	}
-	p, model, ok := provider.Resolve(asked)
-	if !ok && provider.RelistForMissing(r.Context(), asked) {
+	if ref := constrainedRef(r); ref != "" {
+		asked = ref
+	}
+	p, model, resolveErr := provider.ResolveModel(asked)
+	if resolveErr != nil && !hasAliasIntent(asked) && provider.RoutingFileError() == nil && provider.RelistForMissing(r.Context(), asked) {
 		// a plugin's list left it out while its vendor answered a
 		// narrower one (Kiro asked from China lists no Claude, ajyxqo8 on
 		// Discord): read again, it may be back
-		p, model, ok = provider.Resolve(asked)
+		p, model, resolveErr = provider.ResolveModel(asked)
+	}
+	ok := resolveErr == nil
+	if resolveErr != nil && (hasAliasIntent(asked) || provider.RoutingFileError() != nil) {
+		call.Status, call.Error = routingStatus(resolveErr), resolveErr.Error()
+		writeError(w, from, call.Status, call.Error)
+		turnedAway()
+		return
 	}
 	// a model the user disabled (#1867) — asked by its id, the model a
 	// sub-agent was put on, a group with every model in it disabled — is
@@ -3623,7 +3670,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	// model the user set for the request (a Claude Code tier, a Codex
 	// side call's, DSH's compaction: moved; a subagent's) is theirs,
 	// ticked or not.
-	if msg, off := untickedOff(asked); off && moved == nil && !subagent.Moved() {
+	if msg, off := untickedOff(asked); off && (constrainedRef(r) != "" || moved == nil && !subagent.Moved()) {
 		call.Status, call.Error = 403, "model unticked"
 		writeError(w, from, 403, toldOff(r, asked, msg))
 		turnedAway()
@@ -8018,6 +8065,9 @@ func (s *Server) forward(ctx context.Context, p provider.Provider, to provider.P
 
 // forwardOnce is one request to the provider, as forward makes it.
 func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provider.Protocol, path string, body []byte, in http.Header) (*http.Response, error) {
+	if !p.RoutingCurrent() {
+		return nil, fmt.Errorf("routing account is no longer available for %s", p.ModelRef(modelOf(body)))
+	}
 	reqCtx := ctx
 	ctx = s.metered(p.Via(ctx), p, "")
 	body = deepseekToolPatterns(p, to, body)
@@ -8394,7 +8444,9 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 	// the OpenCode account signed in to in magpie, else the user's key,
 	// and what OpenCode's Console gives either (x-opencode-org-id)
 	// (opencode_account.go, opencode_console.go)
-	provider.OpenCodeFreeAuth(req)
+	if p.RoutingAlias() == "" {
+		provider.OpenCodeFreeAuth(req)
+	}
 	// the turn's routing goes on to the account that was given it, as
 	// Codex's own client sends it (codex_turnstate.go)
 	turnAcct, turnOf := codexTurnAccount(p, req.Header), ""
@@ -8432,26 +8484,26 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 		// (opencode_gzip.go; CorrectRoad on X)
 		sent = provider.OpenCodeCompressed(req, body)
 	}
-	// the bytes go on the wire whether the vendor answers or not, counted
-	// for the request's ledger row (#4456)
-	sentUp(ctx, sent, len(body))
-	// a request asked again in the same ask (RetryOneAuth and the others
-	// below) goes on the wire again too, as long as it went
-	again := func(r *http.Request) (*http.Response, error) {
+	// Each attempt rechecks the selected account and records its wire bytes.
+	send := func(r *http.Request) (*http.Response, error) {
+		if err := routingSendError(p); err != nil {
+			if r.Body != nil {
+				r.Body.Close()
+			}
+			return nil, err
+		}
 		n := sent
 		if r.ContentLength > 0 {
 			n = int(r.ContentLength)
 		}
 		sentUp(ctx, n, len(body))
-		res, err := p.Do(s.client, r)
+		res, err := p.Do(s.client, routingRequest(r, p))
 		return gotDown(ctx, res), err
 	}
-	res, err := p.Do(s.client, saidBody(p, req, body))
-	// what comes back is counted as it is read, as what went is (#4456)
-	res = gotDown(ctx, res)
+	res, err := send(saidBody(p, req, body))
 	if dict != nil {
 		// a body the other magpie couldn't decode goes again whole
-		res, err = dict.after(req, res, err, again)
+		res, err = dict.after(req, res, err, send)
 	}
 	if err == nil && res.StatusCode >= 400 && provider.OpenCodeURL(req.URL.String()) {
 		logOpenCodeRefusal(p, req, res.StatusCode)
@@ -8459,26 +8511,29 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 	if err == nil && to == provider.Anthropic {
 		// a vendor that takes the key in x-api-key or Authorization
 		// alone, refusing both (Aloha on Discord): asked again with one
-		res, err = provider.RetryOneAuth(p, req, res, again)
+		res, err = provider.RetryOneAuth(p, req, res, send)
 	}
 	if err == nil && to == provider.Chat {
 		// a GLM Coding Plan's key at Zhipu's or Z.ai's pay-as-you-go
 		// endpoint, refused there for want of a balance (1113): asked at
 		// the plan's endpoint, and the provider moved there when it serves
 		// it; else the refusal says what to change (@cleverpigo on X)
-		res, err = provider.RetryZhipuCoding(p, req, res, again)
+		res, err = provider.RetryZhipuCoding(p, req, res, send)
 	}
-	if err == nil && provider.OpenCodeURL(req.URL.String()) {
-		// one of Zen's free models whose key Zen's free tier turned away
-		// as a key, asked again signed out (opencode_go_zen.go)
-		res, err = provider.RetryZenFreePublic(p, to, req, res, again)
-	}
-	if err == nil && provider.OpenCodeURL(req.URL.String()) {
-		// a model OpenCode Go answers "Model is unavailable": one of Zen's
-		// free models asked at Zen's free tier with the user's key, as
-		// OpenCode holding it asks it; else the refusal says where it is
-		// served (51bit.eth on Discord)
-		res, err = provider.RetryOpenCodeFreeOnZen(p, to, req, res, again)
+	if provider.OpenCodeURL(req.URL.String()) {
+		// A qualified selection keeps its bound key through retries.
+		if err == nil && p.RoutingAlias() == "" {
+			// one of Zen's free models whose key Zen's free tier turned away
+			// as a key, asked again signed out (opencode_go_zen.go)
+			res, err = provider.RetryZenFreePublic(p, to, req, res, send)
+		}
+		if err == nil && p.RoutingAlias() == "" {
+			// a model OpenCode Go answers "Model is unavailable": one of Zen's
+			// free models asked at Zen's free tier with the user's key, as
+			// OpenCode holding it asks it; else the refusal says where it is
+			// served (51bit.eth on Discord)
+			res, err = provider.RetryOpenCodeFreeOnZen(p, to, req, res, send)
+		}
 		if err == nil {
 			// a 410 for a deprecated model names its replacement as
 			// magpie serves it (plugins#1818)
@@ -8501,7 +8556,7 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 		// a relay's base typed without its /v1, answered with the relay's
 		// web page: asked again under /v1, and the base set there when the
 		// API answers; else the 502 says to add it (sarosaka1023 on X)
-		if res, err = provider.RetryMissingV1(p, to, req, res, again); err != nil {
+		if res, err = provider.RetryMissingV1(p, to, req, res, send); err != nil {
 			return res, err
 		}
 	}

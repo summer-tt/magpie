@@ -276,8 +276,11 @@ func (s *Server) forwardAsSent(ctx context.Context, p provider.Provider, to prov
 	if why, ok := provider.RevokedSignIn(p.Account, req); ok {
 		return revokedReply(req, why), nil
 	}
+	if err := routingSendError(p); err != nil {
+		return nil, err
+	}
 	sentUp(ctx, len(body), len(body))
-	res, err := p.Do(s.client, saidBody(p, req, body))
+	res, err := p.Do(s.client, saidBody(p, routingRequest(req, p), body))
 	return gotDown(ctx, res), err
 }
 

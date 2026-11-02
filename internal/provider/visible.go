@@ -605,7 +605,7 @@ func orderPlaces(agent string, es []Entry) (idx []int, placed int, ok bool) {
 // CodexOwn reports whether e is one of a ChatGPT account's own models,
 // which the ChatGPT backend lists to Codex by its bare slug (e.Model).
 func CodexOwn(e Entry) bool {
-	return e.Group == "" && e.Provider.Account != nil && e.Provider.Account.Agent == "codex"
+	return e.RoutingAlias == "" && e.Group == "" && e.Provider.Account != nil && e.Provider.Account.Agent == "codex"
 }
 
 // ShowFor puts entry id back in agent's lists, as the user picks it in

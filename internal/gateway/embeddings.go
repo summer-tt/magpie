@@ -491,7 +491,10 @@ func (s *Server) retrieveOpenSigned(ctx context.Context, p provider.Provider, pr
 	} else if err := p.Sign(ctx, req, proto, body); err != nil {
 		return nil, nil, "", 502, err
 	}
-	res, err := p.Do(s.client, req)
+	if !p.RoutingCurrent() {
+		return nil, nil, "", http.StatusServiceUnavailable, fmt.Errorf("routing account is no longer available for %s", p.ID)
+	}
+	res, err := p.Do(s.client, routingRequest(req, p))
 	heardReply(ctx, p, res)
 	if err != nil {
 		if ctx.Err() != nil {

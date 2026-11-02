@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -39,7 +40,7 @@ func TestKeptWindowResetSinceItsReadingIsNotFull(t *testing.T) {
 		}}}}
 	lastQuotas.Unlock()
 
-	q := keepLast(SubscriptionQuota{Provider: "agy-plugin", User: "a@x.com", Error: "agy-cli's allowance is due to be renewed"}, "")
+	q := keepLast(context.Background(), SubscriptionQuota{Provider: "agy-plugin", User: "a@x.com", Error: "agy-cli's allowance is due to be renewed"}, "")
 	if q.AsOf == nil || !q.AsOf.Equal(readAt) || len(q.Windows) != 3 {
 		t.Fatalf("not kept: %+v", q)
 	}

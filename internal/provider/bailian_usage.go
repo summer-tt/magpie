@@ -236,7 +236,7 @@ func bailianGenerateToken(ctx context.Context, ak, sk string) (string, error) {
 	req.Header.Set("X-Acs-Signature-Nonce", nonce)
 	req.Header.Set("X-Acs-Content-Sha256", volcHex(nil))
 	req.Header.Set("Authorization", auth)
-	res, err := http.DefaultClient.Do(req)
+	res, err := Keyed(http.DefaultClient).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("Bailian %s: %w", bailianTokenAction, err)
 	}
@@ -246,16 +246,23 @@ func bailianGenerateToken(ctx context.Context, ak, sk string) (string, error) {
 		return "", fmt.Errorf("Bailian %s: %w", bailianTokenAction, err)
 	}
 	var env struct {
-		Success        *bool  `json:"Success"`
-		Code           string `json:"Code"`
-		Message        string `json:"Message"`
-		CLIAccessToken string `json:"cliAccessToken"`
+		Success            *bool  `json:"Success"`
+		Code               string `json:"Code"`
+		Message            string `json:"Message"`
+		CLIAccessToken     string `json:"cliAccessToken"`
+		AccessDeniedDetail struct {
+			AuthAction string `json:"AuthAction"`
+		} `json:"AccessDeniedDetail"`
 	}
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return "", fmt.Errorf("Bailian %s: a reply magpie can't read: %s", bailianTokenAction, shapeOf(raw))
 	}
 	token := strings.TrimSpace(env.CLIAccessToken)
 	switch {
+	case env.Code == "NoPermission" || strings.HasPrefix(env.Code, "Forbidden.RAM") || env.AccessDeniedDetail.AuthAction != "":
+		code := bailianClean(env.Code, ak, sk, token)
+		action := bailianClean(env.AccessDeniedDetail.AuthAction, ak, sk, token)
+		return "", aliNoPermission(code, action)
 	case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden:
 		return "", fmt.Errorf("Bailian %s: %s; %s", bailianTokenAction, bailianSaid(res.Status, env.Code, env.Message, ak, sk), bailianAKSKHint)
 	case res.StatusCode >= 300, env.Success != nil && !*env.Success:
@@ -455,7 +462,7 @@ func bailianConsoleCall(ctx context.Context, token, api string, secret ...string
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "*/*")
 	req.Header.Set("Authorization", "Bearer "+token)
-	res, err := http.DefaultClient.Do(req)
+	res, err := Keyed(http.DefaultClient).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("Bailian: %w", err)
 	}
@@ -512,6 +519,9 @@ func bailianConsoleCall(ctx context.Context, token, api string, secret ...string
 		said = clean(said)
 		if strings.Contains(said, "NotLogined") {
 			return nil, errBailianNotLogined
+		}
+		if strings.Contains(said, "BailianGateway.Team.NotAuthorised") {
+			return nil, fmt.Errorf("Bailian: the console gateway said %s; %s", said, aliRAMHint)
 		}
 		return nil, fmt.Errorf("Bailian: the console gateway said %s", said)
 	}

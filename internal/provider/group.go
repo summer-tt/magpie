@@ -1457,10 +1457,13 @@ func (p Provider) Alone() Provider {
 // nothing is left out, as the gateway passes it over, and a model met
 // again is listed where it was met first.
 func FallbackModels(p Provider) []Member {
+	if p.RoutingAlias() != "" {
+		return nil
+	}
 	var out []Member
 	seen := map[string]bool{}
 	add := func(m Member) {
-		if k := m.Provider.ID + "/" + m.Model; !seen[k] {
+		if k := m.Provider.ModelRef(m.Model); !seen[k] {
 			seen[k] = true
 			out = append(out, m)
 		}
@@ -1772,8 +1775,12 @@ func membersFound(entries []Entry, find entryOf, all []Group, g Group, off func(
 			var ok bool
 			if pid, mod, hasSlash := strings.Cut(model, "/"); hasSlash {
 				if j := find(pid, mod); j >= 0 && entries[j].ID == model {
-					e := &entries[j]
-					p, m, entryID, ok = *e.Provider, e.Model, e.ID, true
+					// The exact entry still needs alias resolution if its native ID
+					// could collide with an account qualifier.
+					if at, _ := routingAliasTail(mod); at < 0 {
+						e := &entries[j]
+						p, m, entryID, ok = *e.Provider, e.Model, e.ID, true
+					}
 				}
 			}
 			if !ok {
@@ -1796,15 +1803,9 @@ func membersFound(entries []Entry, find entryOf, all []Group, g Group, off func(
 				acct = p.ID + "/" + acct
 			}
 			if entryID == "" {
-				entryID = p.ID + "/" + m
+				entryID = p.ModelRef(m)
 			}
-			key := entryID
-			if effort != "" {
-				key = WithMemberEffort(key, effort)
-			}
-			if acct != "" {
-				key = WithMemberAccount(key, acct)
-			}
+			key := WithMemberAccount(WithMemberEffort(entryID, effort), acct)
 			var here []string
 			if len(path) == 0 {
 				here = []string{id}
@@ -1846,6 +1847,10 @@ func membersFound(entries []Entry, find entryOf, all []Group, g Group, off func(
 func resolveAlso(entries []Entry, id string, also func(p Provider, model string) bool) (Provider, string, bool) {
 	if p, model, ok := resolveIn(entries, id); ok || also == nil {
 		return p, model, ok
+	}
+	// A rejected qualifier must not reach the media lookup as a literal ID.
+	if _, _, handled, _ := resolveRoutingAlias(id); handled {
+		return Provider{}, "", false
 	}
 	pid, model, ok := strings.Cut(id, "/")
 	if !ok {

@@ -55,6 +55,8 @@ type KeyInfo struct {
 	// nil while it is on, or off until turned on again
 	OffUntil *time.Time `json:"offUntil,omitempty"`
 
+	RoutingAlias string `json:"routingAlias,omitempty"`
+
 	Protocol Protocol `json:"protocol,omitempty"` // the only one it works with
 	Weight   int      `json:"weight,omitempty"`   // its share when routing is Weighted
 	Plan     string   `json:"plan,omitempty"`     // its plan's region id, "" for the provider's
@@ -275,6 +277,9 @@ func (p Provider) KeyList() []KeyInfo {
 	}
 	for _, k := range p.Keys {
 		out = append(out, KeyInfo{ID: keyID(k.Key), Name: k.Name, Masked: Mask(k.Key), On: !k.Off, OffUntil: keyOffUntil(k), Protocol: k.Protocol, Weight: k.Weight, Plan: k.Plan, BalanceAuth: p.keyBalanceAuthInfo(k.Key), AccessKey: p.keyAccessKeyInfo(k.Key)})
+	}
+	for i := range out {
+		out[i].RoutingAlias = p.ActiveRoutingAlias(out[i].ID)
 	}
 	return out
 }
@@ -835,6 +840,12 @@ func ReplaceKey(id, keyRef, key string) (was, now string, err error) {
 		p.Key = key
 	} else {
 		p.Keys[i].Key = key
+	}
+	for name, b := range p.KeyAliases {
+		if b.KeyID == keyRef {
+			b.KeyID = now
+			p.KeyAliases[name] = b
+		}
 	}
 	moveKeyed(p.AccountModels, keyRef, now)
 	moveKeyed(p.AccountModelsAll, keyRef, now)

@@ -129,10 +129,10 @@ func TestPluginCardActionsStayHere(t *testing.T) {
 	later := time.Now().Add(time.Hour)
 	q := SubscriptionQuota{Provider: "fakeco", Name: "FakeCo", User: "stay@fake", Plan: "Fake Pro", Actions: acts,
 		Windows: []QuotaWindow{{Name: "5 hours", Used: 25, ResetsAt: &later, Span: 5 * time.Hour}}}
-	if q = keepLast(q, "stay@fake"); len(q.Actions) != 1 {
+	if q = keepLast(context.Background(), q, "stay@fake"); len(q.Actions) != 1 {
 		t.Fatalf("a good reading lost its actions: %+v", q.Actions)
 	}
-	stand := keepLast(SubscriptionQuota{Provider: "fakeco", Name: "FakeCo", User: "stay@fake", Error: "fetch failed"}, "stay@fake")
+	stand := keepLast(context.Background(), SubscriptionQuota{Provider: "fakeco", Name: "FakeCo", User: "stay@fake", Error: "fetch failed"}, "stay@fake")
 	if stand.ReadError == "" || len(stand.Windows) != 1 {
 		t.Fatalf("no stand-in for the failed reading: %+v", stand)
 	}

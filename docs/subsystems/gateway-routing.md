@@ -645,6 +645,86 @@ the key's leaves the call as asked, with a log line (`compactRefused`).
 (`TestCodexSuggestionsMoved`, `TestCodexSuggestionsLeft`,
 `codex-suggestions.test.cjs`).
 
+## Account-qualified requests
+
+An account routing alias is resolved by `provider.ResolveModel`; its storage
+and native `@` compatibility are defined in
+[providers and accounts](providers-accounts.md#account-routing-aliases).
+[`perKeyBarred`](../../internal/gateway/fallback.go) filters account eligibility
+before classifying candidates by model lists, caps or protocol fit. Ordinary
+requests exclude active alias accounts. A qualified request includes only its
+bound account and does not expand the provider's fallback list. Groups can
+explicitly list qualified members; `Member.Spelled` preserves each member's
+full reference, so two aliases of one base model are distinct members.
+Unknown qualified members in a shared group are reported as missing by
+`memberHere`, rather than accepted merely because their provider exists. Drawing
+member deduplication uses the same complete reference, and an empty ordinary
+drawing pool is not restored to the provider's default key. A saved native
+compaction seal also cannot restore a writer excluded from ordinary routing.
+
+[`constrainRouting`](../../internal/gateway/routing_aliases.go) records the
+original qualified reference in request context before synchronous middleware
+or automatic side-model selection. A middleware rewrite may retain that
+provider and owner but cannot replace them. Codex side turns keep the original
+qualified model. Bare Codex turns with an alias registry enter ordinary account
+routing even with only one account, instead of using the single-account relay.
+`chatGPTSearchers` applies the same eligibility filter; a qualified search's
+vendor error is returned directly with its status and Retry-After. Magpie's
+own backend search (`codexSearch`) uses the same eligible accounts and keeps
+the original routing constraint; its small-model fallback uses `ModelRef`.
+Both backend search paths carry `routingRequest` through the final RPM check.
+An unknown or retired alias is rejected before either count endpoint estimates tokens.
+
+Native Codex compaction matches a managed client's bearer and account ID to
+its saved identity, including saved accounts that are off, rather than assuming
+the default sign-in owns the bearer. `provider.CodexClientIdentity` only reads
+local credential metadata; an unmatched cached read is checked again with fresh
+metadata before it is classified as unknown or conflicting. It does not refresh
+OAuth credentials or return tokens. Read errors and conflicting identities are
+refused. A confirmed unknown external client keeps its original native relay.
+A managed ordinary request cannot consume an alias-only account, and
+`X-Magpie-Account` further restricts the current account, spare candidates and
+seal writer. An authenticated gateway key uses its trusted caller identity,
+not its rewritten Authorization value, and retains both recorded-writer checks
+and the ordinary native selection when no seal exists. The actual selected
+account is checked against caller permissions and current routing state before
+signing and after any RPM wait; an empty eligible pool does not permit an
+unchecked bearer relay.
+
+The upstream receives the base model ID, while the requested reference remains
+qualified in local request records. Model permission checks allow a base or
+wildcard grant to cover its qualified variants; an exact qualified grant
+remains restricted to that variant. Account permissions further restrict the
+eligible account. Group grants and ordinary fallback groups use the complete
+`ModelRef` too, so aliases of one base model keep separate permission and
+fallback identities. `FallbackModels` expands only ordinary providers;
+`carefulOf`, native compaction and redaction therefore inspect only a direct
+qualified request's bound route. `readCareful` reads usage only for eligible
+accounts, while caps, rests and allowances retain their dynamic checks.
+
+The forwarding path rechecks current storage after signing and on every
+BothAuth or GLM retry. Generation requests carry `routingSendKey` through
+[`rpmTransport`](../../internal/gateway/rpm.go), which checks again after any
+RPM wait and before the actual upstream send. A place reserved by this wait is
+returned when the check rejects the request. The same guard covers embeddings, System One, image/video
+creation, Kimi's search service and ChatGPT alpha search. Kimi selects an
+eligible key with `allowedKey`, preserving inherited qualified selection and
+caller account limits despite having no model. Existing image/video resource
+GETs keep their creating key and do not carry the generation guard. Plugin
+requests retain their explicit check before fetch. These sending checks read
+current storage through `RoutingCurrent`; cached health used for prechecks
+cannot authorize dispatch.
+
+Video creation on a remote magpie or a single plan also selects an eligible
+key before sending. New videos on these API keys reuse the existing key-mark
+ID format; `videoMaker` in [`video.go`](../../internal/gateway/video.go) restores
+that creating credential before `videoAsker` checks caller accounts, without
+selecting a substitute. Resource model grants can match the base model or an
+active or retired alias belonging to that creator. Another owner's qualified
+grant does not authorize the resource. Existing IDs remain readable, and an
+alias retiring prevents a new generation through that reference while leaving
+its existing videos accessible to their authorized callers.
+
 ## Runtime path
 
 1. `handle(proto)` reads the body and the model (`requestBody`, `requestModel`), then calls `serveAgent`. Every route that reads an agent's body (each API, count_tokens, Gemini's, embeddings, images, videos, System One, the Codex backend path) reads it through `readBoundedRequestBody` in [`request_bounds.go`](../../internal/gateway/request_bounds.go). It decodes a `Content-Encoding` of `gzip` or `zstd` (`decodedBody`; Codex sends zstd to a custom provider's `/v1/responses` too, #1223) and drops the header, so the provider is sent plain JSON, with one exception: a ChatGPT account's turn (POST `CodexBase`/responses, from the accounts loop in `forwardOnce` or relayed by `codexUpstreamOn`) is compressed again with zstd and a window of at most 2 MiB, as Codex's own client sends it (`provider.CodexCompressed`; openai/codex `responses_request_compression` and `http-client/src/request.rs`). It is compressed once the body is final, and again on each try. `/responses/compact`, an API key's requests and every other provider stay plain. Sent plain, a 1.1 MB text-only turn was answered 503 (ylorn on X). The plain body is what magpie keeps and shows, and `codexDropped` judges a reset by the bytes that went on the wire. `codexDropped` also reads Envoy's 507 "exceeded request buffer limit while retrying upstream" (the backend failed and the front couldn't retry a body that large) as that reset, at any size, told as a 503 so magpie, Codex and pi ask again and nobody rests (#2034). The size limit (`defaultBodyLimit`, 512 MB) holds for the decoded bytes (413), and any other encoding is refused 415. It was 128 MB until a long Codex session that had read many images went past it decoded, its inline screenshots resent each turn, and got the 413 on all five of Codex's retries (#1422, `TestImageHeavyCodexTurnIsRead`). Codex's own path (`codexBackend`, the relay, its WebSocket, and `keyLimited` on it) reads to `codexBodyLimit` instead: a sixteenth of the machine's memory (`memLimit`, else `proc.MemTotal`), 512 MB at least and 2 GB at most, since Codex keeps every image it generated in the conversation as base64 and over HTTP resends it whole each turn; a session that generated and revised images went past 512 MB while Codex signed in to OpenAI went on (dallascao on Discord). One of Codex's own models is relayed at about 2 to 5 times the body in Go heap at its peak (1000 MB took ~12s and ~2 GB of heap past the body); a turn for a magpie model is translated at several times that and is still held to 512 MB once its model is read, its 413 saying Codex's own models take more (`TestCodexGeneratedImagesPastOldLimit`). magpie's own 413 says it is magpie's gateway limit, with the size, and that the provider was not asked (`overLimit`); `writeError` adds to any 413 it isn't holding that this is a byte limit, not the model's context, and to `/compact` or start a new conversation (`TestOverLimitSaysWhoseAndWhatToDo`). Every shape but Gemini's types a 413 `request_too_large`, Anthropic's own type, which pi's overflow table knows: pi compacts and tries once more rather than stopping on an OpenAI-shaped `api_error` (@wilsonxuuuu on X, `TestPayloadTooLargeSaysRequestTooLargeToPi`). `keyLimited` reads a limited key's compressed body the same way, so its reservation is the decoded size. A JSON body's text that isn't text, bytes that aren't UTF-8 (a GBK file, a surrogate written as UTF-8) and a lone surrogate's escape (`"\ud800"`), becomes U+FFFD there, one per bad byte, as Go's decoder reads it (`textBody` in [`body_text.go`](../../internal/gateway/body_text.go)); a surrogate pair's escapes, an escaped backslash and a multipart or audio body are left as they came. magpie sent such bytes on as they were, and DeepSeek and OpenAI answered 400 while MiniMax answered 200 with nothing, so a group's request worked or failed by its member (laincatx on X). A turn isn't refused for them: a tool result holds a file's bytes, and every later turn of the session resends it (`TestBadTextReachesVendorsAsReplacement`, `TestBadTextOnSocketAndGemini`). `serveAgent` runs the [middleware](gateway-middleware.md) chain, then `serve`.
@@ -2343,6 +2423,13 @@ re-encoded after masking, and only `Content-Type` and `Accept` go on.
 `TestNativeAnyRefusesPagesWithoutAKey`, `TestNativeAnyMasks`,
 `TestNativeAnyStreamsAsItComes`, `TestNativeAnyArkHost`,
 `TestNativeModelSelection`.
+
+The primary key must be eligible for ordinary routing: an active alias on it
+refuses every native operation without selecting another key or fallback.
+Current provider storage is checked before signing and at the final transport,
+after any RPM wait; an unreadable current file cannot authorize a send from
+an older backup or cached provider. `TestRoutingAliasArkNative*` covers the
+Ark paths.
 
 A MiniMax API key (no account, a Chat, Anthropic or Responses base on
 api.minimax.io, api.minimaxi.com or api.minimax.cn: `filmsMiniMax`,

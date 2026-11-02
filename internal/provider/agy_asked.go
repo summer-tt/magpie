@@ -310,7 +310,7 @@ func keptAgyUsage(pp plugin.Provider, ls []Login) map[string]SubscriptionQuota {
 // keptAgyReading is the reading kept of l, as of the refresh that made
 // it: the last one the user asked for, not one put off this time.
 func keptAgyReading(l Login) SubscriptionQuota {
-	q := keepLast(cutShort(l, errAgyNotAsked), l.User)
+	q := keepLast(context.Background(), cutShort(l, errAgyNotAsked), l.User)
 	q.ReadWhenAsked = q.AsOf != nil
 	return q
 }
@@ -386,7 +386,7 @@ func keptAgyTUIUsage(ls []Login) map[string]SubscriptionQuota {
 
 // keptAgyTUIReading is keptAgyReading of an agy-tui account.
 func keptAgyTUIReading(l Login) SubscriptionQuota {
-	q := keepLast(cutShort(l, errAgyTUINotAsked), l.User)
+	q := keepLast(context.Background(), cutShort(l, errAgyTUINotAsked), l.User)
 	q.ReadWhenAsked = q.AsOf != nil
 	return q
 }
