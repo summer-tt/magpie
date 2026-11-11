@@ -477,7 +477,7 @@ func afterMembers(p provider.Provider, model string) []provider.Member {
 // adds after p's fallbacks: each group found once, and p's fallbacks read
 // once for all of them.
 func eachGroupAfter(p provider.Provider, model string, each func([]provider.Member)) {
-	if model == "" {
+	if model == "" || p.RoutingAlias() != "" {
 		return
 	}
 	var fallbacks []string
