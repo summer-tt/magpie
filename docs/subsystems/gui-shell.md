@@ -59,6 +59,12 @@ the page's proxy. The page loads its API relative to the mount, and sign-in
 and Artifact redirects restore the public prefix. Serve the page on an
 origin where you trust all other pages, since paths share a browser origin.
 
+## Account access keys
+
+The provider editor loads [`accesskey.js`](../../internal/gui/assets/accesskey.js)
+when it draws an account access key form. The module keeps the saved Secret
+private, edits the shared draft and follows the selected plan region.
+
 ## Editing account routing aliases
 
 Each account and key row in the provider editor has a separate accessible
