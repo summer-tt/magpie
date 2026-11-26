@@ -2064,7 +2064,9 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 		}
 		if p == "library" && remote.Library == nil { // from a magpie before the library went: this computer's goes up
 			take(&merged, local, p)
-			keepServersOwn(&merged, remote, keep, p)
+			if err := keepServersOwn(&merged, remote, keep, p); err != nil {
+				return err
+			}
 			continue
 		}
 		if p == agentFilesPart && remote.AgentFiles == nil { // no computer sent them yet: this one's go up
@@ -2104,7 +2106,9 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 		switch {
 		case lc && !rc:
 			take(&merged, local, p)
-			keepServersOwn(&merged, remote, keep, p)
+			if err := keepServersOwn(&merged, remote, keep, p); err != nil {
+				return err
+			}
 		case rc && !lc && first && unset(remote, p) && !unset(local, p):
 			// Joining a file whose part holds nothing of its own (its
 			// first writer had no providers, no settings of its own, an
@@ -2114,7 +2118,9 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 			// them to a fresh one that wrote the file first). After the
 			// join, a part emptied on purpose spreads as before.
 			take(&merged, local, p)
-			keepServersOwn(&merged, remote, keep, p)
+			if err := keepServersOwn(&merged, remote, keep, p); err != nil {
+				return err
+			}
 			there = append(there, p)
 		case rc && !lc:
 			if first && p == "settings" {
@@ -2127,7 +2133,9 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 		case lc && rc: // both: the newer stays
 			if changed(p, c.Keys).After(remote.Created) {
 				take(&merged, local, p)
-				keepServersOwn(&merged, remote, keep, p)
+				if err := keepServersOwn(&merged, remote, keep, p); err != nil {
+					return err
+				}
 				there = append(there, p)
 			} else {
 				bringIn = append(bringIn, p)
