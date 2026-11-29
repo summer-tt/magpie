@@ -173,6 +173,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.locator("#addProvider").click();
       await page.locator('#addSheet .tile[data-pick="Bailian Plan"]').click();
       await page.locator(".editor.new").waitFor();
+      const advanced = page.locator(".editor.new details.advanced");
+      if (!(await advanced.evaluate((el) => el.open))) await advanced.locator(":scope > summary").click();
+      await ak(page).waitFor();
       const labels = await page.locator(".editor label").allTextContents();
       assert(labels.includes("AccessKey ID") && labels.includes("AccessKey Secret"), labels.join(" | "));
       await page.locator(".editor.new input[type=password]").first().fill("sk-sp-key");
