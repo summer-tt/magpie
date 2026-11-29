@@ -187,7 +187,7 @@ func samePlanReadings(ctx context.Context, own map[string]SubscriptionQuota) map
 	}
 	var read map[string]SubscriptionQuota
 	if !settings.AccountDiscoveryOff() && leftAlone("codex") {
-		read = keptLoginUsage(want)
+		read = keptLoginUsage(ctx, want)
 	} else {
 		read = someLoginUsage(ctx, "codex", users...)
 	}
