@@ -418,9 +418,8 @@ func TestExpiringResetLeftAlone(t *testing.T) {
 // spent that reset at 15:20, within three hours of it, losing the 68% of the week it could have used
 // after 17:09. Spending it starts the windows again, and the fresh ones
 // are the same whenever it is: so it is spent half an hour before it runs
-// out, looked at every five minutes in its last hour. Only an account held
-// up past then spends it at once — waiting can use nothing more, and
-// spending it frees the account; windows unused spend nothing.
+// out, looked at every five minutes in its last hour. An exhausted
+// window never brings this deadline forward (#3417).
 func TestResetSpentAsLateAsSafe(t *testing.T) {
 	day := time.Date(2026, 10, 4, 0, 0, 0, 0, time.Local)
 	clock := func(h, m int) time.Time { return day.Add(time.Duration(h)*time.Hour + time.Duration(m)*time.Minute) }
@@ -446,10 +445,10 @@ func TestResetSpentAsLateAsSafe(t *testing.T) {
 	}{
 		"the report: five hours free at 17:09": {windows(100, clock(17, 9), 32), clock(17, 45)},
 		"five hours free at 17:40":             {windows(100, clock(17, 40), 32), clock(17, 45)},
-		"five hours free at 17:50":             {windows(100, clock(17, 50), 32), clock(15, 20)},
-		"five hours free after it runs out":    {windows(100, clock(19, 0), 32), clock(15, 20)},
-		"five hours used up, not saying when":  {windows(100, time.Time{}, 32), clock(15, 20)},
-		"week used up past it":                 {windows(40, clock(17, 0), 100), clock(15, 20)},
+		"five hours free at 17:50":             {windows(100, clock(17, 50), 32), clock(17, 45)},
+		"five hours free after it runs out":    {windows(100, clock(19, 0), 32), clock(17, 45)},
+		"five hours used up, not saying when":  {windows(100, time.Time{}, 32), clock(17, 45)},
+		"week used up past it":                 {windows(40, clock(17, 0), 100), clock(17, 45)},
 		"not held up":                          {windows(60, clock(17, 9), 32), clock(17, 45)},
 		"nothing used":                         {windows(0, clock(17, 9), 0), time.Time{}},
 	} {
@@ -533,13 +532,15 @@ func TestResetExpiryLastHour(t *testing.T) {
 }
 
 // the expiring spend reads the account again under autoReset's lock: a
-// held-up account the week's used-up spend has just started again (its
-// windows back at 0) gets no second reset, one still held up does
+// card is only spent inside the expiry window and when there is still
+// usage to reset after a possible week-triggered reset.
 func TestExpiringSpendReadAgain(t *testing.T) {
 	now := time.Date(2026, 10, 4, 15, 20, 0, 0, time.UTC)
 	until := now.Add(2 * time.Hour)
 	back := now.Add(3 * time.Hour)
 	held := &ResetCredits{Count: 2, Until: &until}
+	due := now.Add(30 * time.Minute)
+	heldDue := &ResetCredits{Count: 2, Until: &due}
 	blocked := []QuotaWindow{{Span: 7 * 24 * time.Hour, Used: 100, ResetsAt: &back}}
 	fresh := []QuotaWindow{{Span: 7 * 24 * time.Hour, Used: 0, ResetsAt: &back}}
 	freeSoon := now.Add(30 * time.Minute)
@@ -549,11 +550,12 @@ func TestExpiringSpendReadAgain(t *testing.T) {
 		r    *ResetCredits
 		want bool
 	}{
-		"still held up past expiry":  {blocked, held, true},
-		"started again meanwhile":    {fresh, held, false},
-		"free again before the lead": {waiting, held, false},
-		"none held any more":         {blocked, &ResetCredits{}, false},
-		"run out already":            {blocked, &ResetCredits{Count: 1, Until: &now}, false},
+		"exhausted before expiry window": {blocked, held, false},
+		"exhausted at expiry boundary":   {blocked, heldDue, true},
+		"started again meanwhile":        {fresh, heldDue, false},
+		"free again before the lead":     {waiting, held, false},
+		"none held any more":             {blocked, &ResetCredits{}, false},
+		"run out already":                {blocked, &ResetCredits{Count: 1, Until: &now}, false},
 	} {
 		if _, got := spendExpiringNow(c.w, c.r, now); got != c.want {
 			t.Errorf("%s: spendExpiringNow = %v, want %v", name, got, c.want)

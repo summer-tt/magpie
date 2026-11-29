@@ -1004,6 +1004,13 @@ balance*, which reads the account's balance at `/api/user/self`. Zero and
 the values beside the sentinel are balances.
 [`readAiHubMix`](../../internal/provider/balance.go), `TestReadAiHubMix`.
 
+Codex automatic reset cards have independent week-exhaustion and expiry
+settings. The background expiry check can spend the earliest expiring card
+for an account with used allowance only during the configured lead time
+before expiry. The routing estimate uses that same deadline. See
+[`codex_expiring.go`](../../internal/provider/codex_expiring.go) and
+[`codex_autoreset.go`](../../internal/provider/codex_autoreset.go).
+
 Allowance readings are kept by provider, lowercased account and window in
 `quota-history.json` ([`quota_history.go`](../../internal/provider/quota_history.go)),
 for up to 45 days and 6000 points per window. Failed or stale readings add

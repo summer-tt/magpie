@@ -27,12 +27,12 @@ func TestResetLeadFollowsSetting(t *testing.T) {
 	signIn(t)
 	now := time.Now().Round(0)
 	until := now.Add(4 * time.Hour)
-	if got := expiringResetSpent(until, now, false, time.Time{}); !got.Equal(until.Add(-30 * time.Minute)) {
+	if got := expiringResetSpent(until, now); !got.Equal(until.Add(-30 * time.Minute)) {
 		t.Fatalf("unset: spent at %v, want half an hour before", until.Sub(got))
 	}
 	setResetLead(t, 180)
 	want := until.Add(-3 * time.Hour)
-	if got := expiringResetSpent(until, now, false, time.Time{}); !got.Equal(want) {
+	if got := expiringResetSpent(until, now); !got.Equal(want) {
 		t.Fatalf("spent %v before it runs out, want 3h", until.Sub(got))
 	}
 	a := Allowance{{Used: 20, Resets: now.Add(120 * time.Hour), Span: 7 * 24 * time.Hour}}.restartedBy(until)
@@ -41,7 +41,7 @@ func TestResetLeadFollowsSetting(t *testing.T) {
 	}
 	// within the lead already: at once, for both
 	now2 := until.Add(-2 * time.Hour)
-	if got := expiringResetSpent(until, now2, false, time.Time{}); !got.Equal(now2) {
+	if got := expiringResetSpent(until, now2); !got.Equal(now2) {
 		t.Fatalf("within the lead: %v", got)
 	}
 	if got := a.Restarts(now2); !got.Equal(now2) {

@@ -11,12 +11,9 @@ package provider
 // left then (#718: spent three hours early, an account held up for the
 // five hours but freed again in two lost the 68% of its week it could
 // have used before the reset ran out).
-// Only when the account is held up now and won't be free again before
-// then is it spent at once: nothing more can be used by waiting, and
-// spending it frees the account. It is the reset that runs out first that
-// is spent (UseCodexReset), so one that lasts longer is kept. This is
-// apart from the week's one when the week is used up (AutoUseCodexReset):
-// a reset that would be lost anyway takes none of the week's.
+// The reset that runs out first is spent (UseCodexReset), so one that
+// lasts longer is kept. This is separate from the weekly trigger
+// (AutoUseCodexReset).
 
 import (
 	"context"
@@ -54,8 +51,7 @@ var (
 	// when its next look is due)
 	resetExpiryClose = 5 * time.Minute
 	// resetExpiryWatch is how often an account holding a reset that runs
-	// out, not yet near, is looked at: it may come to be held up past it
-	// (spent at once then), or be used
+	// out, not yet near, is looked at for changes to expiry or usage
 	resetExpiryWatch = 30 * time.Minute
 	// resetExpiryFar is the longest an account goes unread: a reset
 	// granted meanwhile is seen by then
@@ -90,9 +86,9 @@ type expiringResets struct {
 }
 
 // check spends one of user's resets, if its windows have been used, when
-// the soonest of them runs out within resetLead or the account is
-// held up past then (expiringResetSpent); look reads its windows and
-// resets, spend spends the one that runs out first. Code is "" when none
+// the soonest of them runs out within resetLead (expiringResetSpent).
+// look reads its windows and resets. spend uses the one that runs out
+// first. Code is "" when none
 // was tried. now is wall-clock time: a Mac asleep doesn't count it on the
 // monotonic clock, and the reset runs out by the wall clock.
 func (e *expiringResets) check(user string, now time.Time, look func() ([]QuotaWindow, *ResetCredits, error), spend func() (ResetOutcome, error)) (ResetOutcome, error) {
@@ -138,12 +134,10 @@ func (e *expiringResets) check(user string, now time.Time, look func() ([]QuotaW
 		e.next[key] = now.Add(resetExpiryClose)
 		return ResetOutcome{}, nil
 	}
-	q := SubscriptionQuota{Windows: windows}
-	at := expiringResetSpent(until, now, usedUp(q, now), backAt(q, now, false))
+	at := expiringResetSpent(until, now)
 	if at.IsZero() || at.After(now) || !windowsUsed(windows) {
-		// not yet, or nothing to start again yet: the account may be used,
-		// or held up, before it runs out; or out of the days set for a
-		// reset used by itself (ResetDays) when it would be
+		// The lead may not have started, the card may be outside the
+		// configured days range, or there may be no usage to reset.
 		e.next[key] = nextResetLook(until, now)
 		return ResetOutcome{}, nil
 	}
@@ -211,21 +205,17 @@ func (e *expiringResets) wake(now time.Time) time.Duration {
 
 // expiringResetSpent is when a reset that runs out at until is spent by
 // itself (check, when the account's windows have been used by then):
-// resetLead before it runs out, or now once that has passed; now
-// too when the account is stopped (a window that stops it used up) and
-// back, when it is free again (zero: not known), isn't before then — what
-// the windows have left can't be used before the reset is spent anyway,
-// and spending it frees the account. Zero when it has run out already,
-// or when it has more or fewer days left then than the user lets a reset
-// used by itself have (settings' ResetDays; shangyuan0818 on X): it is
-// never spent by itself. Routing goes by the same time
-// (Allowance.Restarts; #717, #718), so the two can't drift apart.
-func expiringResetSpent(until, now time.Time, stopped bool, back time.Time) time.Time {
+// resetLead before it runs out, or now within that window. Quota
+// exhaustion does not move this time earlier. Zero after expiry or when the card falls
+// outside the configured remaining-days range at the time of use.
+// Routing goes by the same time (Allowance.Restarts; #717, #718), so the
+// two can't drift apart.
+func expiringResetSpent(until, now time.Time) time.Time {
 	if !until.After(now) {
 		return time.Time{}
 	}
 	at := until.Add(-resetLead())
-	if !at.After(now) || stopped && (back.IsZero() || !back.Before(at)) {
+	if !at.After(now) {
 		at = now
 	}
 	if !resetInDays(&until, at) {
@@ -355,8 +345,7 @@ func spendExpiringNow(windows []QuotaWindow, resets *ResetCredits, now time.Time
 	if resets == nil || resets.Count <= 0 || resets.Until == nil || !windowsUsed(windows) {
 		return "", false
 	}
-	q := SubscriptionQuota{Windows: windows}
-	at := expiringResetSpent(resets.Until.Round(0), now, usedUp(q, now), backAt(q, now, false))
+	at := expiringResetSpent(resets.Until.Round(0), now)
 	if at.IsZero() || at.After(now) {
 		return "", false
 	}

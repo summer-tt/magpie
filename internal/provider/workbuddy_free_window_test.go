@@ -40,9 +40,6 @@ func TestWorkBuddyFreeTokensSpentLeaveCredits(t *testing.T) {
 			t.Errorf("%s: its refusal stops the account, want only the model", m)
 		}
 	}
-	if stopped, _ := a.heldUp(); stopped {
-		t.Error("the account is held up as a whole")
-	}
 	if a.WeekUsedUp(now) {
 		t.Error("the free window reads as the account's week used up")
 	}
