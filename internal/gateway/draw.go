@@ -1406,7 +1406,7 @@ func (s *Server) drawingAccounts(r *http.Request, p provider.Provider, model, as
 		return nil, http.StatusForbidden, time.Time{}, barredError(asked, barredOf(barred, q, false, provider.Chat, nil))
 	}
 	if len(cs) == 0 && p.HasRoutingAliases() {
-		return p, drawn{}, http.StatusNotFound, time.Time{}, errors.New("ordinary route has no available account; use a qualified model reference")
+		return nil, http.StatusNotFound, time.Time{}, "ordinary route has no available account; use a qualified model reference"
 	}
 	if len(cs) == 0 {
 		cs = []candidate{{p: p, model: model, rest: p.ID}}

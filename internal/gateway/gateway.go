@@ -7497,7 +7497,7 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 		// a relay's base typed without its /v1, answered with the relay's
 		// web page: asked again under /v1, and the base set there when the
 		// API answers; else the 502 says to add it (sarosaka1023 on X)
-		if res, err = provider.RetryMissingV1(p, to, req, res, again); err != nil {
+		if res, err = provider.RetryMissingV1(p, to, req, res, send); err != nil {
 			return res, err
 		}
 	}
