@@ -47,7 +47,7 @@ func TestCompactRelayHeldAtCap(t *testing.T) {
 		t.Helper()
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest("POST", CodexPath+"/responses/compact", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer chatgpt-token")
+		req.Header.Set("Authorization", "Bearer "+codexAccessToken(t))
 		New().Handler().ServeHTTP(rec, req)
 		return rec.Code, rec.Body.String()
 	}
