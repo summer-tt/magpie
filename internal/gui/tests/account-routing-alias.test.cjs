@@ -452,12 +452,15 @@ function rowFitFixture(alias) {
   }], presets: [], excluded: [], gateway: { running: true, window: true } };
 }
 // Record page writes, including the alias save, apart from the window's
-// update/using signal; serve() answers the alias route and redraws the row.
+// update/using signal and the Claude editor's read-only egress lookup.
 function serveRowFit(lang, data, posts) {
   const inner = serve(lang, data, []);
   return async (route) => {
     const req = route.request(), u = new URL(req.url());
-    if (req.method() === "POST" && u.pathname !== "/api/update/using") posts.push({ path: u.pathname, body: req.postData() ? JSON.parse(req.postData()) : null });
+    if (req.method() === "POST") {
+      if (u.pathname === "/api/egress/check") return route.fulfill({ json: { state: "ok", loc: "US", via: "direct" } });
+      if (u.pathname !== "/api/update/using") posts.push({ path: u.pathname, body: req.postData() ? JSON.parse(req.postData()) : null });
+    }
     return inner(route);
   };
 }

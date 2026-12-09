@@ -5662,6 +5662,8 @@ body.panel .modal { padding: 16px 12px; }
      key's unset pills keep their edge and room (#841) */
   body.web .acc :is(.text.quiet, .proto, .amodels, .alane, .aspend, .abal) { opacity: 1; }
   body.web .acc .acc-more { opacity: 1; }
+  /* Keep quota refresh beside the plan and leave room for the row's actions. */
+  body.web .acc-line > .acct-routing-alias:not(.set) ~ .quota-refresh + .key-weight { margin-left: -4px; }
   body.web .accts.keys .acc > :is(.amodels, .proto, .alane, .aspend, .abal), body.web .accts.keys .key-acts > .text.quiet { max-width: none !important; padding: 0 7px !important; flex-shrink: 0 !important; }
   body.web .accts.keys .acc > :is(.amodels, .proto, .alane, .aspend, .abal):not(.set) { margin-left: 0 !important; }
   body.web .accts.keys .acc > .abal.abal-many { flex-shrink: 1 !important; padding-block: 2px !important; }

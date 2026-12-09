@@ -2561,7 +2561,10 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 					// magpie's quota cards go by, for one that shows the
 					// cards of the models it is ticked for (huige545 on
 					// X: a group ticked there showed none of its Codex)
-					if cards, ok := provider.GroupCards(e, membersOf); ok {
+					if cards, ok := provider.GroupCards(e, func(id string) []provider.Member {
+						_, members, _ := find(id)
+						return members
+					}); ok {
 						m["magpie_cards"] = cards
 					}
 				}

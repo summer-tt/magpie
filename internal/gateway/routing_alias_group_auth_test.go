@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -55,10 +56,16 @@ func TestRoutingAliasGroupOnlyGrantKeepsMembersAndAccountIntersection(t *testing
 			if !slices.Equal(got, []routingAliasCall{{wantKey, "m"}}) {
 				t.Errorf("group grant/account intersection calls=%v want only owner=%s plain=m", got, wantKey)
 			}
+			wantStatus, wantError := http.StatusForbidden, "may not use alias-relay/m"
+			if restrictToB {
+				// HeldModels grants alias-relay/* for the selected account.
+				// Its active alias leaves the ordinary route without a candidate.
+				wantStatus, wantError = http.StatusNotFound, "none of alias-relay/m's models is ready"
+			}
 			w = send("alias-relay/m")
 			got = v.take()
-			if w.Code != 403 || len(got) != 0 {
-				t.Errorf("group-only grant expanded to ordinary provider model: status=%d calls=%v", w.Code, got)
+			if w.Code != wantStatus || !strings.Contains(w.Body.String(), wantError) || len(got) != 0 {
+				t.Errorf("ordinary model: status=%d body=%s calls=%v; want %d containing %q and no calls", w.Code, w.Body.String(), got, wantStatus, wantError)
 			}
 		})
 	}

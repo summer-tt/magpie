@@ -12,24 +12,20 @@ import (
 	"github.com/yetone/magpie/internal/provider"
 )
 
-// The rebase meet this file holds: upstream's RetryOpenCodeFreeOnZen asks
-// Zen's free tier again with the public key, signed out, while the alias
-// feature binds a qualified reference to one account whose credentials
-// alone may serve it. An ordinary OpenCode Go request keeps upstream's
-// behavior (Go's "Model is unavailable" retried at Zen, answered there); a
-// qualified one must not be re-asked as anonymous — that would serve the
-// request off the bound account with a credential nobody chose, so the
-// refusal stands and Zen is never asked.
+// Ordinary OpenCode Go requests may retry an unavailable free model at
+// Zen. A qualified request keeps the credential and endpoint of its
+// selected account, so its Go refusal never reaches Zen.
 
 type zenRetryAsk struct{ url, auth, apiKey, model string }
 
 // zenRetryTransport terminates every opencode.ai request at a fake: Go's
 // gateway answers the same "Model is unavailable" refusal the real one
-// gave on 2026-11-02 (goUnavailable, opencode_go_free_test.go), and Zen's
-// free tier answers a stream saying "from zen". No request leaves the test.
+// gave on 2026-11-02. Zen's free tier can refuse the user's key before
+// answering with a stream saying "from zen".
 type zenRetryTransport struct {
-	mu    sync.Mutex
-	calls []zenRetryAsk
+	mu        sync.Mutex
+	calls     []zenRetryAsk
+	refuseKey bool
 }
 
 func (f *zenRetryTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -47,6 +43,10 @@ func (f *zenRetryTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 400, Header: http.Header{"Content-Type": {"application/json"}},
 			Body: io.NopCloser(strings.NewReader(goUnavailable))}, nil
 	}
+	if f.refuseKey && r.Header.Get("Authorization") != "Bearer "+provider.OpenCodeAnonymousKey {
+		return &http.Response{StatusCode: http.StatusUnauthorized, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader(`{"type":"error","error":{"type":"AuthError","message":"Invalid API key."}}`))}, nil
+	}
 	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}},
 		Body: io.NopCloser(strings.NewReader(streamFor(r.URL.Path, "from zen")))}, nil
 }
@@ -62,45 +62,61 @@ func (f *zenRetryTransport) take() []zenRetryAsk {
 // zenRetryServer is the OpenCode Go provider as the preset adds it
 // (goFreeServer's fixture), with the free Zen model listed and Go serving
 // none of its own, so Go answers "Model is unavailable" to it.
-func zenRetryServer(t *testing.T) (*Server, *zenRetryTransport) {
+func zenRetryServer(t *testing.T, refuseKey bool) (*Server, *zenRetryTransport) {
 	t.Helper()
 	fresh(t)
+	consoleFake(t, `{}`)
 	if err := provider.Save(provider.Provider{ID: "go", Name: "OpenCode Go", Preset: "opencode-go", Key: "sk-go-users-own",
 		Chat: provider.OpenCodeGoChat, Responses: provider.OpenCodeGoChat, Anthropic: provider.OpenCodeGoAnthropic,
 		Models: []string{"deepseek-v4.1-flash-free"}}); err != nil {
 		t.Fatal(err)
 	}
-	tr := &zenRetryTransport{}
+	tr := &zenRetryTransport{refuseKey: refuseKey}
 	s := New()
 	s.client = &http.Client{Transport: tr}
 	return s, tr
 }
 
-// Upstream's behavior, kept: an ordinary OpenCode Go request for one of
-// Zen's free models is asked again at Zen's free tier with the public key,
-// never the user's Go key, and Zen's answer is served.
+// The ordinary route tries Zen with the user's key and signs out if Zen
+// refuses that credential. Zen's answer is returned in either case.
 func TestRoutingAliasOrdinaryOpenCodeZenRetryStillServes(t *testing.T) {
-	s, asked := zenRetryServer(t)
-	rec := goClaudeAsk(s, "go/deepseek-v4.1-flash-free")
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "from zen") {
-		t.Fatalf("ordinary Zen retry: %d %s", rec.Code, rec.Body)
-	}
-	a := asked.take()
-	// The model's dispatch lands on whichever of Go's APIs the provider
-	// legitimately speaks for it (Messages or Chat); the retry is the same
-	// request at Zen's free tier beside it, as upstream's fixture maps it.
-	want := map[string]string{"opencode.ai/inference/go/anthropic/v1/messages": "opencode.ai/inference/anthropic/v1/messages",
-		"opencode.ai/inference/go/openai/v1/chat/completions": "opencode.ai/inference/openai/v1/chat/completions"}
-	if len(a) != 2 || want[a[0].url] == "" || a[1].url != want[a[0].url] {
-		t.Fatalf("ordinary retry attempts: %+v; want Go then Zen's free tier", a)
-	}
-	for _, call := range a {
-		if call.model != "deepseek-v4.1-flash-free" {
-			t.Fatalf("upstream model was not the plain base: %+v", a)
-		}
-	}
-	if z := a[1]; z.auth != "Bearer public" || z.apiKey != "" && z.apiKey != "public" || strings.Contains(z.auth+z.apiKey, "sk-go") {
-		t.Fatalf("Zen asked with %+v; want the public key, never the user's", z)
+	for _, tc := range []struct {
+		name      string
+		refuseKey bool
+	}{
+		{name: "accepts-key"},
+		{name: "refuses-key", refuseKey: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, asked := zenRetryServer(t, tc.refuseKey)
+			rec := goClaudeAsk(s, "go/deepseek-v4.1-flash-free")
+			if rec.Code != 200 || !strings.Contains(rec.Body.String(), "from zen") {
+				t.Fatalf("ordinary Zen retry: %d %s", rec.Code, rec.Body)
+			}
+			a := asked.take()
+			wantCalls := 2
+			if tc.refuseKey {
+				wantCalls = 3
+			}
+			if len(a) != wantCalls || !strings.HasPrefix(a[0].url, "opencode.ai/inference/go/") ||
+				a[1].url != strings.Replace(a[0].url, "/inference/go/", "/inference/", 1) {
+				t.Fatalf("ordinary retry attempts: %+v; want Go then Zen's free tier", a)
+			}
+			for _, call := range a {
+				if call.model != "deepseek-v4.1-flash-free" {
+					t.Fatalf("upstream model was not the plain base: %+v", a)
+				}
+			}
+			if z := a[1]; z.auth != "Bearer sk-go-users-own" || z.apiKey != "" && z.apiKey != "sk-go-users-own" {
+				t.Fatalf("first Zen attempt: %+v; want the user's key", z)
+			}
+			if tc.refuseKey {
+				z := a[2]
+				if z.url != a[1].url || z.auth != "Bearer "+provider.OpenCodeAnonymousKey || z.apiKey != "" && z.apiKey != provider.OpenCodeAnonymousKey {
+					t.Fatalf("Zen retry after credential refusal: %+v; want the public key on the same endpoint", z)
+				}
+			}
+		})
 	}
 }
 
@@ -109,7 +125,7 @@ func TestRoutingAliasOrdinaryOpenCodeZenRetryStillServes(t *testing.T) {
 // is legal — but the request is never re-asked at Zen as anonymous: the
 // refusal comes back an error and Zen's tier is not called at all.
 func TestRoutingAliasQualifiedOpenCodeGoRefusalDoesNotFallBackToZen(t *testing.T) {
-	s, asked := zenRetryServer(t)
+	s, asked := zenRetryServer(t, false)
 	if err := provider.SetKeyRoutingAlias("go", provider.KeyID("sk-go-users-own"), "work"); err != nil {
 		t.Fatal(err)
 	}

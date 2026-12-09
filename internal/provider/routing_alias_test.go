@@ -16,7 +16,7 @@ func routingAliasStoredFixture(t *testing.T) map[string]any {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	binding := map[string]any{"ownerId": KeyID("key-work"), "keyId": KeyID("key-work"), "active": true}
-	row := map[string]any{"id": "alias-storage", "name": "Alias storage", "chat": "http://127.0.0.1:1/v1", "key": "key-first", "keys": []any{map[string]any{"key": "key-work"}}, "models": []string{"m"}, "keyAliases": map[string]any{"work": binding}, "accountAliases": map[string]any{"missing": map[string]any{"accountId": "saved-login-missing", "active": true}}}
+	row := map[string]any{"id": "alias-storage", "name": "Alias storage", "chat": "https://relay.example.invalid/v1", "key": "key-first", "keys": []any{map[string]any{"key": "key-work"}}, "models": []string{"m"}, "keyAliases": map[string]any{"work": binding}, "accountAliases": map[string]any{"missing": map[string]any{"accountId": "saved-login-missing", "active": true}}}
 	b, err := json.Marshal(map[string]any{"providers": []any{row}})
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +117,7 @@ func TestRoutingAliasRestoreKeepsLocalKeylessRegistry(t *testing.T) {
 	for _, operation := range []string{"restore", "mirror"} {
 		t.Run(operation, func(t *testing.T) {
 			want := routingAliasStoredFixture(t)
-			incoming := Provider{ID: "alias-storage", Name: "Changed on another machine", Chat: "http://127.0.0.1:1/v1", Models: []string{"m"}}
+			incoming := Provider{ID: "alias-storage", Name: "Changed on another machine", Chat: "https://relay.example.invalid/v1", Models: []string{"m"}}
 			var err error
 			if operation == "restore" {
 				_, _, err = Restore([]Provider{incoming})

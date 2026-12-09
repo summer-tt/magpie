@@ -159,6 +159,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       // and moves nothing on the page
       const flip = async (page, sel, posts, body, want, said) => {
         const b = page.locator(sel);
+        // A long confirmation floats above the editor and pauses its timer on hover.
+        await page.mouse.move(0, 0);
+        await page.waitForFunction(() => !document.querySelector("#status.lift")?.textContent, null, { timeout: 20000 });
         await b.scrollIntoViewIfNeeded();
         const at = await b.evaluate((e) => [e.getBoundingClientRect().top, document.scrollingElement.scrollTop, ...[...document.querySelectorAll(".view")].map((v) => v.scrollTop)]);
         const n = posts.length;
